@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from core.types import (
     AccountInfo,
@@ -41,8 +42,17 @@ class AuditRepository:
         conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS candles (
@@ -250,7 +260,7 @@ class AuditRepository:
             )
 
     def get_state(self, key: str, default: str = "") -> str:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT state_value FROM system_state WHERE state_key = ?", (key,)
             ).fetchone()
@@ -259,7 +269,7 @@ class AuditRepository:
     def set_state(self, key: str, value: str, actor: str = "system", reason: str = "") -> None:
         old_val = self.get_state(key, "")
         now = _utc_iso()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO system_state (state_key, state_value, updated_at_utc)
@@ -311,7 +321,7 @@ class AuditRepository:
             )
             for c in candles
         ]
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.executemany(
                 """
                 INSERT OR REPLACE INTO candles
@@ -323,7 +333,7 @@ class AuditRepository:
         return len(rows)
 
     def load_candles(self, symbol: str, timeframe: str, limit: int = 1000) -> List[Candle]:
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT * FROM (
@@ -353,7 +363,7 @@ class AuditRepository:
         ]
 
     def save_signal(self, sig: SignalDecision) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO signals (
@@ -391,7 +401,7 @@ class AuditRepository:
             )
 
     def save_risk_decision(self, risk: RiskDecision) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO risk_decisions (
@@ -416,7 +426,7 @@ class AuditRepository:
             )
 
     def save_order_request(self, req: OrderRequest) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO order_requests (
@@ -447,7 +457,7 @@ class AuditRepository:
             )
 
     def save_broker_response(self, res: OrderResult) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO broker_responses (
@@ -473,7 +483,7 @@ class AuditRepository:
             )
 
     def save_account_snapshot(self, acct: AccountInfo) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO account_snapshots (
@@ -499,7 +509,7 @@ class AuditRepository:
     def sync_positions(self, open_positions: List[PositionInfo]) -> None:
         now = _utc_iso()
         open_tickets = {p.ticket for p in open_positions}
-        with self._connect() as conn:
+        with self._connection() as conn:
             existing = conn.execute(
                 "SELECT ticket FROM positions WHERE is_open = 1"
             ).fetchall()
@@ -559,7 +569,7 @@ class AuditRepository:
         split_metrics: Dict[str, Dict[str, Optional[float]]],
     ) -> None:
         now = _utc_iso()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO model_versions (
@@ -604,7 +614,7 @@ class AuditRepository:
 
     def save_walk_forward_report(self, report: WalkForwardReport) -> None:
         now = _utc_iso()
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO walk_forward_reports (
@@ -643,7 +653,7 @@ class AuditRepository:
         message: str,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO app_events (event_id, level, category, message, metadata_json, created_at_utc)
@@ -661,7 +671,7 @@ class AuditRepository:
 
     def get_audit_trail(self, limit: int = 100) -> List[Dict[str, Any]]:
         """Return linked Signal -> RiskDecision -> OrderRequest -> BrokerResponse records."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT
@@ -684,7 +694,7 @@ class AuditRepository:
         return [dict(r) for r in rows]
 
     def get_recent_events(self, limit: int = 100) -> List[Dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM app_events ORDER BY created_at_utc DESC LIMIT ?",
                 (limit,),
@@ -692,7 +702,7 @@ class AuditRepository:
         return [dict(r) for r in rows]
 
     def get_recent_account_snapshots(self, limit: int = 100) -> List[Dict[str, Any]]:
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT * FROM account_snapshots ORDER BY captured_at_utc DESC LIMIT ?",
                 (limit,),
@@ -704,7 +714,7 @@ class AuditRepository:
     ) -> Optional[Dict[str, Any]]:
         """Used for duplicate-order and uncertain-order-reconciliation protection."""
         since_iso = _utc_iso(since_utc)
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 """
                 SELECT o.order_request_id, o.created_at_utc, b.status
@@ -719,7 +729,7 @@ class AuditRepository:
         return dict(row) if row else None
 
     def has_unreconciled_uncertain_orders(self) -> bool:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 """
                 SELECT COUNT(*) AS cnt FROM broker_responses
@@ -729,7 +739,7 @@ class AuditRepository:
         return bool(row and int(row["cnt"]) > 0)
 
     def get_peak_equity(self, default_equity: float) -> float:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT MAX(equity) AS max_eq FROM account_snapshots"
             ).fetchone()
@@ -738,7 +748,7 @@ class AuditRepository:
         return default_equity
 
     def get_daily_start_equity(self, utc_day_prefix: str, fallback_equity: float) -> float:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 """
                 SELECT equity FROM account_snapshots

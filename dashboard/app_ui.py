@@ -45,7 +45,7 @@ def _get_broker(use_mock: bool, cfg: AppConfig) -> BrokerClient:
 
 def render_dashboard() -> None:
     st.set_page_config(
-        page_title="Forex Intelligence Engine (DEMO Workstation)",
+        page_title="Forex Intelligence Engine (MT5 Workstation)",
         layout="wide",
     )
     _render_live_dashboard()
@@ -59,9 +59,10 @@ def _render_live_dashboard() -> None:
 
     st.title("Forex Intelligence Engine (FIE)")
     st.caption(
-        "Evidence-driven quantitative FX analysis & guarded MT5 DEMO workstation. "
+        "Evidence-driven FX analysis and MT5 account monitoring. "
+        "REAL accounts are read-only; order submission is DEMO-only. "
         f"Dashboard refreshes every {LIVE_REFRESH_INTERVAL_SECONDS} seconds. "
-        "Live trading is disabled in this release."
+        "Execution is disabled by default."
     )
 
     # Sidebar: Connection, Symbols, Safety Controls
@@ -99,17 +100,6 @@ def _render_live_dashboard() -> None:
                 repo.activate_kill_switch(reason=ks_reason, actor="streamlit_operator")
                 st.rerun()
 
-        st.divider()
-        st.header("Execution Safety Posture")
-        exec_toggle = st.checkbox(
-            "Arm Demo Execution Session (Off by default)",
-            value=cfg.execution.execution_enabled,
-        )
-        st.info(
-            f"Demo-Only Enforced: {cfg.execution.demo_only_enforced}\n\n"
-            f"Automation Gate Unlocked: {repo.is_automation_unlocked()}"
-        )
-
     broker = _get_broker(use_mock=use_mock, cfg=cfg)
     if not broker.is_connected:
         st.error(
@@ -121,6 +111,23 @@ def _render_live_dashboard() -> None:
     monitor = PositionMonitor(cfg, broker, repo)
     mon_snap = monitor.poll_and_sync()
     acct = mon_snap.account
+    account_is_demo = acct is not None and acct.trade_mode == AccountMode.DEMO
+
+    exec_toggle = False
+    with st.sidebar:
+        st.divider()
+        st.header("Execution Safety Posture")
+        if account_is_demo:
+            exec_toggle = st.checkbox(
+                "Arm Demo Execution Session (Off by default)",
+                value=cfg.execution.execution_enabled,
+            )
+            st.info(
+                f"Demo-only enforced: {cfg.execution.demo_only_enforced}\n\n"
+                f"Automation gate unlocked: {repo.is_automation_unlocked()}"
+            )
+        else:
+            st.info("Read-only account mode: order checks and submissions are disabled.")
 
     # Top telemetry banner: clearly distinguish LIVE MARKET DATA vs DEMO ORDER EXECUTION
     col1, col2, col3, col4 = st.columns(4)
@@ -129,8 +136,13 @@ def _render_live_dashboard() -> None:
         "LIVE MT5 DATA" if broker.is_live_mt5 else "MOCK FIXTURE",
     )
     if acct:
-        mode_label = f"{acct.trade_mode.value} EXECUTION"
-        col2.metric("Account Mode", mode_label, delta=f"Login {acct.login}")
+        mode_label = (
+            "DEMO ACCOUNT"
+            if account_is_demo
+            else f"{acct.trade_mode.value} - READ-ONLY"
+        )
+        account_label = "Account ID hidden" if not account_is_demo else f"Login {acct.login}"
+        col2.metric("Account Mode", mode_label, delta=account_label)
         col3.metric("Equity / Balance", f"${acct.equity:,.2f}", delta=f"Bal ${acct.balance:,.2f}")
         col4.metric(
             "Drawdown (Daily / Total)",
@@ -139,10 +151,15 @@ def _render_live_dashboard() -> None:
     else:
         col2.warning("Account info unavailable")
 
-    if acct and acct.trade_mode != AccountMode.DEMO:
-        st.error(
-            f"NON-DEMO ACCOUNT DETECTED ({acct.trade_mode.value}). "
-            "Order execution is strictly blocked in this release."
+    if acct and acct.trade_mode == AccountMode.REAL:
+        st.warning(
+            "REAL ACCOUNT CONNECTED - READ-ONLY. Market data, diagnostics, and position "
+            "monitoring are available; all order checks and submissions are disabled."
+        )
+    elif acct and acct.trade_mode != AccountMode.DEMO:
+        st.warning(
+            f"{acct.trade_mode.value} ACCOUNT CONNECTED — READ-ONLY. "
+            "Order checks and submissions are disabled."
         )
 
     if mon_snap.kill_switch_triggered:
@@ -193,11 +210,12 @@ def _render_live_dashboard() -> None:
         open_positions=mon_snap.positions,
     )
 
+    risk_tab_label = "Risk & Demo Execution" if account_is_demo else "Risk (Read-Only)"
     tabs = st.tabs(
         [
             "Market & Chart",
             "Signal & ML Diagnostics",
-            "Risk & Demo Execution",
+            risk_tab_label,
             "Positions & Audit Trail",
             "Backtest & Walk-Forward Gate",
             "Logs & Config",
@@ -305,37 +323,47 @@ def _render_live_dashboard() -> None:
                     st.write(f"- {chk}")
 
         st.divider()
-        st.subheader("Guarded MT5 DEMO Order Ticket")
-        executor = DemoOrderExecutor(cfg, broker, repo)
-        if st.button("Run MT5 order_check() Preview"):
-            chk_out = executor.preview_order_check(signal, risk_decision, snapshot)
-            st.json(chk_out)
+        if account_is_demo:
+            st.subheader("Guarded MT5 DEMO Order Ticket")
+            executor = DemoOrderExecutor(cfg, broker, repo)
+            if st.button("Run MT5 order_check() Preview"):
+                chk_out = executor.preview_order_check(signal, risk_decision, snapshot)
+                st.json(chk_out)
 
-        confirm_order = st.checkbox(
-            "I explicitly confirm transmitting this order on my MT5 DEMO account."
-        )
-        if st.button("Transmit Guarded DEMO Order", disabled=not (exec_toggle and risk_decision.approved)):
-            res = executor.execute_demo_order(
-                signal=signal,
-                risk=risk_decision,
-                snapshot=snapshot,
-                user_confirmed=confirm_order,
-                execution_enabled_override=exec_toggle,
+            confirm_order = st.checkbox(
+                "I explicitly confirm transmitting this order on my MT5 DEMO account."
             )
-            if res.status.value == "FILLED":
-                st.success(res.message)
-            else:
-                st.error(f"{res.status.value}: {res.message}")
+            if st.button(
+                "Transmit Guarded DEMO Order",
+                disabled=not (exec_toggle and risk_decision.approved),
+            ):
+                res = executor.execute_demo_order(
+                    signal=signal,
+                    risk=risk_decision,
+                    snapshot=snapshot,
+                    user_confirmed=confirm_order,
+                    execution_enabled_override=exec_toggle,
+                )
+                if res.status.value == "FILLED":
+                    st.success(res.message)
+                else:
+                    st.error(f"{res.status.value}: {res.message}")
+        else:
+            st.info(
+                "Read-only account: risk results are informational only. "
+                "Order preview and submission are available only on a DEMO account."
+            )
 
     # TAB 4: Positions & Audit Trail
     with tabs[3]:
-        st.subheader("Open Demo Positions")
+        account_name = acct.trade_mode.value if acct else "Unavailable"
+        st.subheader(f"Open {account_name} Positions")
         if mon_snap.positions:
             st.dataframe([p.__dict__ for p in mon_snap.positions], use_container_width=True)
         else:
             st.write("No open positions.")
 
-        st.subheader("Deal History (Last 7 Days)")
+        st.subheader(f"{account_name} Deal History (Last 7 Days)")
         deals = broker.get_history_deals(
             datetime.now(timezone.utc) - timedelta(days=7),
             datetime.now(timezone.utc),
