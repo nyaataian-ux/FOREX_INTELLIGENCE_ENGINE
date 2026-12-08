@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import os from 'node:os';
 import { OperatorAuth } from '../server/auth.ts';
 import { runWalkForwardBacktest } from '../server/backtester.ts';
+import { createInitialConfig } from '../server/config.ts';
 import { ForexIntelligenceEngine } from '../server/engine.ts';
-import type {
-  BrokerExecutionResult,
-  Mt5Adapter,
-  RawCandle,
-  RawQuote,
+import {
+  WindowsBridgeMt5Adapter,
+  type BrokerExecutionResult,
+  type Mt5Adapter,
+  type RawCandle,
+  type RawQuote,
 } from '../server/mt5Client.ts';
 import { evaluateOpportunityRisk } from '../server/riskManager.ts';
 import type {
@@ -622,4 +625,114 @@ test('Backtester: Chronological walk-forward simulation models spread, slippage,
   assert.equal(report.spreadCostModelledPips, 1.0);
   assert.equal(report.slippageModelledPips, 0.3);
   assert.equal(report.commissionPerLot, 7.0);
+});
+
+test('Local Windows MT5 Bridge Adapter: HTTP contract, Bearer auth, symbol suffix query, and trade execution', async () => {
+  const seenAuth: string[] = [];
+  let capturedSymbolQuery = '';
+  const server = http.createServer((req, res) => {
+    seenAuth.push(String(req.headers.authorization || ''));
+    if (req.headers.authorization !== 'Bearer local-secret-xyz') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Unauthorized' }));
+      return;
+    }
+
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+
+    if (url.pathname === '/account') {
+      res.end(
+        JSON.stringify({
+          login: '100200',
+          server: 'LocalBroker-Demo',
+          broker: 'LocalBroker',
+          currency: 'USD',
+          leverage: 100,
+          tradeMode: 'DEMO',
+          balance: 10000,
+          equity: 10000,
+          marginUsed: 0,
+          freeMargin: 10000,
+        })
+      );
+      return;
+    }
+
+    if (url.pathname === '/symbols') {
+      capturedSymbolQuery = url.searchParams.toString();
+      res.end(
+        JSON.stringify([
+          {
+            symbol: 'EURUSD.',
+            baseCurrency: 'EUR',
+            quoteCurrency: 'USD',
+            digits: 5,
+            tickSize: 0.00001,
+            tickValue: 1,
+            contractSize: 100000,
+            volumeMin: 0.01,
+            volumeMax: 50,
+            volumeStep: 0.01,
+            validated: true,
+            enabled: true,
+            validationNotes: 'Validated in local MT5 terminal',
+          },
+        ])
+      );
+      return;
+    }
+
+    if (url.pathname === '/trade') {
+      res.end(
+        JSON.stringify({
+          accepted: true,
+          orderId: '9911',
+          dealId: '8811',
+          fillPrice: 1.09512,
+          filledVolume: 0.1,
+          retCode: '10009',
+          message: 'Request executed',
+        })
+      );
+      return;
+    }
+
+    res.end(JSON.stringify([]));
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+
+  try {
+    const adapter = new WindowsBridgeMt5Adapter(
+      `http://127.0.0.1:${addr.port}`,
+      'local-secret-xyz'
+    );
+    const cfg = createInitialConfig();
+    cfg.symbolSuffix = '.';
+
+    const acct = await adapter.getAccount();
+    assert.equal(acct.login, '100200');
+    assert.equal(acct.tradeMode, 'DEMO');
+
+    const specs = await adapter.discoverSymbols(cfg);
+    assert.equal(specs[0].symbol, 'EURUSD.');
+    assert.ok(capturedSymbolQuery.includes('suffix=.'));
+
+    const fill = await adapter.submitOrder({
+      symbol: 'EURUSD.',
+      direction: 'BUY',
+      volume: 0.1,
+      stopLoss: 1.092,
+      takeProfit: 1.101,
+      comment: 'FIE local test',
+    });
+    assert.equal(fill.accepted, true);
+    assert.equal(fill.dealId, '8811');
+    assert.ok(seenAuth.every((h) => h === 'Bearer local-secret-xyz'));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

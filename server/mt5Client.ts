@@ -145,11 +145,11 @@ async function fetchJsonWithTimeout(url: string, init: RequestInit, timeoutMs = 
 }
 
 export function detectConfiguredProvider(): Mt5Provider {
-  if (process.env.METAAPI_TOKEN?.trim() && process.env.METAAPI_ACCOUNT_ID?.trim()) {
-    return 'metaapi';
-  }
   if (process.env.MT5_BRIDGE_URL?.trim()) {
     return 'windows_bridge';
+  }
+  if (process.env.METAAPI_TOKEN?.trim() && process.env.METAAPI_ACCOUNT_ID?.trim()) {
+    return 'metaapi';
   }
   return 'unconfigured';
 }
@@ -537,7 +537,16 @@ export class WindowsBridgeMt5Adapter implements Mt5Adapter {
 
   public async discoverSymbols(config: EngineConfig): Promise<BrokerSymbolSpec[]> {
     try {
-      const raw = await fetchJsonWithTimeout(`${this.baseUrl}/symbols`, { headers: this.headers });
+      const requested = Array.from(new Set([...config.symbols, ...config.extraInstruments])).join(',');
+      const qs = new URLSearchParams({
+        symbols: requested,
+        prefix: config.symbolPrefix,
+        suffix: config.symbolSuffix,
+        enableIndicesAndCommodities: String(config.enableIndicesAndCommodities),
+      });
+      const raw = await fetchJsonWithTimeout(`${this.baseUrl}/symbols?${qs.toString()}`, {
+        headers: this.headers,
+      });
       if (Array.isArray(raw)) {
         return raw.map((item: Record<string, unknown>) => {
           const symbol = String(item.symbol ?? '');
@@ -694,17 +703,17 @@ export class Mt5HealthMonitor {
 
 export function createAdapterFromEnv(): Mt5Adapter | null {
   const provider = detectConfiguredProvider();
+  if (provider === 'windows_bridge') {
+    return new WindowsBridgeMt5Adapter(
+      process.env.MT5_BRIDGE_URL!.trim(),
+      process.env.MT5_BRIDGE_TOKEN?.trim()
+    );
+  }
   if (provider === 'metaapi') {
     return new MetaApiMt5Adapter(
       process.env.METAAPI_TOKEN!.trim(),
       process.env.METAAPI_ACCOUNT_ID!.trim(),
       process.env.METAAPI_REGION || 'new-york'
-    );
-  }
-  if (provider === 'windows_bridge') {
-    return new WindowsBridgeMt5Adapter(
-      process.env.MT5_BRIDGE_URL!.trim(),
-      process.env.MT5_BRIDGE_TOKEN?.trim()
     );
   }
   return null;

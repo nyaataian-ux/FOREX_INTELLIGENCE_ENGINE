@@ -715,9 +715,9 @@ export function App() {
                         MetaTrader 5 Not Connected ({state.provider})
                       </h2>
                       <p className="text-sm text-slate-600 mt-1">
-                        Simulated market data is disabled. Configure <span className="font-mono text-xs">METAAPI_TOKEN</span> +{' '}
-                        <span className="font-mono text-xs">METAAPI_ACCOUNT_ID</span> or{' '}
-                        <span className="font-mono text-xs">MT5_BRIDGE_URL</span> in server environment variables to stream live quotes, candles, and execute approved batches.
+                        Simulated market data is disabled. To connect directly to your local MetaTrader 5 terminal without MetaApi, run{' '}
+                        <span className="font-mono text-xs">python mt5_bridge/mt5_bridge.py</span> alongside MT5 on Windows and set{' '}
+                        <span className="font-mono text-xs">MT5_BRIDGE_URL=http://127.0.0.1:8787</span> in your local <span className="font-mono text-xs">.env</span> file.
                       </p>
                       {state.connectionError && (
                         <p className="text-xs font-mono text-red-700 mt-1">{state.connectionError}</p>

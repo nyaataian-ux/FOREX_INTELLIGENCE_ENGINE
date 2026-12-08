@@ -182,7 +182,7 @@ export class ForexIntelligenceEngine {
       return {
         connected: false,
         error:
-          'No MT5 HTTPS connection configured. Set METAAPI_TOKEN + METAAPI_ACCOUNT_ID, or MT5_BRIDGE_URL in environment variables.',
+          'No MT5 connection configured. For local MT5, run mt5_bridge/mt5_bridge.py and set MT5_BRIDGE_URL (or configure METAAPI_TOKEN + METAAPI_ACCOUNT_ID).',
       };
     }
 
@@ -1025,7 +1025,7 @@ export class ForexIntelligenceEngine {
       provider,
       connectionError: this.adapter
         ? this.health.lastError
-        : 'No MT5 HTTPS connection configured. Set METAAPI_TOKEN + METAAPI_ACCOUNT_ID, or MT5_BRIDGE_URL in environment variables.',
+        : 'No MT5 connection configured. For local MT5, run mt5_bridge/mt5_bridge.py and set MT5_BRIDGE_URL (or configure METAAPI_TOKEN + METAAPI_ACCOUNT_ID).',
       lastSyncAt: this.health.lastSuccessAt,
       engineStatus: this.engineStatus,
       auth,

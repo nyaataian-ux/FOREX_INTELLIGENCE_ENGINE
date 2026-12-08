@@ -225,6 +225,24 @@ export const NotificationsAndDiagnostics: React.FC<NotificationsAndDiagnosticsPr
         </div>
       )}
 
+      {/* Local Windows MT5 Bridge Instructions (Non-MetaApi) */}
+      <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-3">
+        <h2 className="text-sm font-semibold text-slate-900">
+          Local MetaTrader 5 Connection (Without MetaApi)
+        </h2>
+        <p className="text-xs text-slate-600">
+          Run FIE locally on the same Windows machine as your MetaTrader 5 terminal using the included Python bridge:
+        </p>
+        <pre className="p-3 bg-slate-900 text-slate-100 rounded-md text-xs font-mono overflow-x-auto leading-relaxed">
+{`pip install -r mt5_bridge/requirements.txt
+python mt5_bridge/mt5_bridge.py
+
+# In your local .env file:
+MT5_BRIDGE_URL=http://127.0.0.1:8787
+MT5_BRIDGE_TOKEN=your-local-shared-token`}
+        </pre>
+      </div>
+
       {/* Database Backup & Complete System Audit Trail */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
